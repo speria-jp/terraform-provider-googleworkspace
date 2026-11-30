@@ -99,10 +99,10 @@ prompt は必要に応じて調整してよいが、critical issue だけを指�
 
 ```bash
 # 初回 AI review
-codex exec -m gpt-5.6-sol "Review this plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
+codex exec -m gpt-6.2-sol "Review this plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
 
 # 更新後の再 review
-codex exec resume --last -m gpt-5.6-sol "Plan updated. Review again. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
+codex exec resume --last -m gpt-6.2-sol "Plan updated. Review again. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
 ```
 
 ## Codex session 内で実行する場合
@@ -115,7 +115,7 @@ active な Codex session の中からさらに `codex exec` を実行する場�
 tmp_codex_home="$(mktemp -d)"
 cp "${CODEX_HOME:-$HOME/.codex}/auth.json" "$tmp_codex_home/auth.json"
 cp "${CODEX_HOME:-$HOME/.codex}/config.toml" "$tmp_codex_home/config.toml"
-CODEX_HOME="$tmp_codex_home" codex exec --ephemeral -m gpt-5.6-sol \
+CODEX_HOME="$tmp_codex_home" codex exec --ephemeral -m gpt-6.2-sol \
   "Review this plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
 ```
 
@@ -128,7 +128,7 @@ CODEX_HOME="$tmp_codex_home" codex exec --ephemeral -m gpt-5.6-sol \
 tmp_codex_home="$(mktemp -d)"
 cp "${CODEX_HOME:-$HOME/.codex}/auth.json" "$tmp_codex_home/auth.json"
 cp "${CODEX_HOME:-$HOME/.codex}/config.toml" "$tmp_codex_home/config.toml"
-CODEX_HOME="$tmp_codex_home" codex exec --ephemeral -m gpt-5.6-sol "
+CODEX_HOME="$tmp_codex_home" codex exec --ephemeral -m gpt-6.2-sol "
 Review this updated plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness.
 
 Plan:

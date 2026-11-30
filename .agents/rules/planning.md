@@ -16,10 +16,10 @@ Before presenting a plan to the user, review it with the `codex` command when `.
 
 ```bash
 # Initial plan review
-codex exec -m gpt-5.6-sol "Review this plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
+codex exec -m gpt-6.2-sol "Review this plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
 
 # Updated plan review (resume --last preserves prior review context)
-codex exec resume --last -m gpt-5.6-sol "Plan updated. Review again. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
+codex exec resume --last -m gpt-6.2-sol "Plan updated. Review again. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
 ```
 
 When running `codex` from inside an active Codex session, use `--ephemeral` from the start and isolate Codex state with a temporary `CODEX_HOME` (copy the parent auth / config into it first). If `codex exec resume --last` fails because of local Codex state, continue with a fresh `codex exec --ephemeral` and include the previous critical findings in the prompt. See `.agents/docs/planning-review.md` for the full commands.
