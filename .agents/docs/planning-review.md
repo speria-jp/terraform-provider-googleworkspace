@@ -9,8 +9,8 @@
 1. Agent が plan draft を `docs/plans/YYYYMMDD-<topic>.md` に作成する。
 2. 人間が scope、実 Workspace 環境への影響、互換性方針をレビューする。
 3. Agent が人間レビューを反映する。
-4. AI critical review を実行する。
-5. Critical finding があれば plan を修正し、必要に応じて再レビューする。
+4. AI critical review を受ける。
+5. Critical finding があれば plan を修正し、必要に応じて再レビューを受ける。
 
 人間レビューは AI review より先に行う。
 AI review は表現の好みではなく、実装前に潰すべき重大な抜け漏れ、矛盾、リスクの検出に使う。
@@ -91,59 +91,6 @@ plan で個別に上書きしない限り、実装 agent は以下に触れる�
 - タグ発行、リリース、GitHub Actions workflow の変更。
 - plan と実装の矛盾。
 - verifier が同じ理由で 3 回失敗。
-
-## AI critical review の実行
-
-人間レビュー反映後、plan を提示または実装着手する前に、`codex` コマンドで critical review を実行する。
-prompt は必要に応じて調整してよいが、critical issue だけを指摘することと、implementation readiness を確認することを含める。
-
-```bash
-# 初回 AI review
-codex exec -m gpt-6.2-sol "Review this plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
-
-# 更新後の再 review
-codex exec resume --last -m gpt-6.2-sol "Plan updated. Review again. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
-```
-
-## Codex session 内で実行する場合
-
-active な Codex session の中からさらに `codex exec` を実行する場合は、最初から `--ephemeral` を使い、一時 `CODEX_HOME` で状態を分離する。
-親の auth と config は一時 home にコピーする。
-これにより、親 `~/.codex` 配下の sqlite state、session persistence、plugin sync state による nested-session failure を避ける。
-
-```bash
-tmp_codex_home="$(mktemp -d)"
-cp "${CODEX_HOME:-$HOME/.codex}/auth.json" "$tmp_codex_home/auth.json"
-cp "${CODEX_HOME:-$HOME/.codex}/config.toml" "$tmp_codex_home/config.toml"
-CODEX_HOME="$tmp_codex_home" codex exec --ephemeral -m gpt-6.2-sol \
-  "Review this plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness: {plan_full_path} (ref: {AGENTS.md full_path})"
-```
-
-## 再 review の fallback
-
-`codex exec resume --last` が local Codex state、thread persistence、sandbox、readonly database、plugin sync、network issue などで失敗した場合は、fresh な `codex exec --ephemeral` でレビューを継続する。
-この場合、同じ Codex session を保つことより、前回の critical finding と修正内容を prompt に明示して review context を保つことを優先する。
-
-```bash
-tmp_codex_home="$(mktemp -d)"
-cp "${CODEX_HOME:-$HOME/.codex}/auth.json" "$tmp_codex_home/auth.json"
-cp "${CODEX_HOME:-$HOME/.codex}/config.toml" "$tmp_codex_home/config.toml"
-CODEX_HOME="$tmp_codex_home" codex exec --ephemeral -m gpt-6.2-sol "
-Review this updated plan. Don't nitpick trivial things. Only flag critical issues and blockers to implementation readiness.
-
-Plan:
-{plan_full_path}
-
-Reference:
-{AGENTS.md full_path}
-
-Previous critical review findings, already addressed:
-1. {finding_1} -> {change_1}
-2. {finding_2} -> {change_2}
-
-Please verify whether any critical issues remain. If none remain, say clearly that no critical issues remain.
-"
-```
 
 ## 実装着手条件
 

@@ -35,7 +35,7 @@ plan、commit、PR を書く前に `git grep` で上記が混入していない�
 | `examples/` | ドキュメントに埋め込まれる HCL サンプル |
 | `docs/` | 生成物（Terraform Registry 形式のドキュメント）。`docs/plans/` を除き直接編集禁止 |
 | `docs/plans/` | 実装計画（`YYYYMMDD-<topic>.md`）。手書き。生成対象外 |
-| `.agents/docs/planning-review.md` | plan の status lifecycle、レビューフロー、AI critical review |
+| `.agents/docs/planning-review.md` | plan の status lifecycle、レビューフロー |
 | `.agents/docs/code-review.md` | code review の観点と出力形式 |
 | `RELEASING.md` | release runbook。GPG 鍵と secrets の初回設定、preflight、tag、finalize、Registry publish の手順 |
 
