@@ -1,6 +1,6 @@
 # Code Review 規約
 
-このドキュメントは、fresh context reviewer が見るべき観点と output 形式を定義する。
+このドキュメントは、reviewer が見るべき観点と output 形式を定義する。
 Review は style nit ではなく、merge 前に潰すべき critical issue の検出を目的にする。
 
 ## Review の対象
@@ -30,35 +30,6 @@ Critical finding に含めない観点は次の通り。
 - plan 外の speculative feature。
 - test の網羅性を上げるだけで挙動リスクが低い提案。
 
-## Review bundle
-
-reviewer には以下の bundle を渡す。
-
-```md
-# Review Bundle
-
-## Goal
-
-## Scope / Non-goals
-
-## Relevant Plans
-
-## Stop Condition Checklist
-
-## Schema / State Compatibility Checklist
-
-## Diff Summary
-
-## Touched Files
-
-## Verification Commands and Results
-
-## Known Risks / Open Questions
-```
-
-bundle には credential、token、実組織のユーザー情報を含めない。
-必要な場合は redacted summary に置き換える。
-
 ## Reviewer output schema
 
 reviewer output は以下に寄せる。
@@ -85,18 +56,16 @@ priority の目安は次の通り。
 - `P1`: merge 前に直すべき correctness、state 互換性、missing critical test。
 - `P2`: 近い将来直すべきだが、今回の merge を必ず止めるほどではない問題。
 
-fresh context review では、原則として `P0` と `P1` だけを critical finding とする。
+原則として `P0` と `P1` だけを critical finding とする。
 
 ## 実装 agent の扱い
 
-- Critical finding がある場合は、修正後に verifier と fresh context review を再実行する。
-- Critical finding の修正 loop は最大 2 周までとする。
 - Finding を採用しない判断は原則として人間だけが行う。
 - 明らかな誤読として採用しない場合でも、理由を作業報告に残す。
 
 ## Self-review checklist
 
-fresh context review に出す前に、実装 agent は以下を確認する。
+PR を出す前に、実装 agent は以下を確認する。
 
 - goal / scope / non-goals にない変更をしていないか。
 - stop condition（`.agents/docs/planning-review.md`）に該当する変更を進めていないか。
