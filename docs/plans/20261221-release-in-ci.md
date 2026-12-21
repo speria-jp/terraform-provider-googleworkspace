@@ -1,6 +1,6 @@
 ---
 title: CHANGELOG の日付の確定から release を CI で最後まで行う
-status: Ready for Autonomous Implementation
+status: Implemented
 date: 2026-12-21
 ---
 
