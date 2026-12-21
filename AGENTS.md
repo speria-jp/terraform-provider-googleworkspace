@@ -37,7 +37,8 @@ plan、commit、PR を書く前に `git grep` で上記が混入していない�
 | `docs/plans/` | 実装計画（`YYYYMMDD-<topic>.md`）。手書き。生成対象外 |
 | `.agents/docs/planning-review.md` | plan の status lifecycle、レビューフロー |
 | `.agents/docs/code-review.md` | code review の観点と出力形式 |
-| `RELEASING.md` | release runbook。GPG 鍵と secrets の初回設定、preflight、tag、finalize、Registry publish の手順 |
+| `CHANGELOG.md` | 変更は先頭の `## X.Y.Z (Unreleased)` 節に書き、節がなければ追加する。見出しに日付を入れた PR を `main` に merge すると release が始まる |
+| `RELEASING.md` | GPG 鍵と secrets の設定、release PR による公開の承認、CI の確認と失敗時の対処 |
 
 ## 開発コマンド
 
