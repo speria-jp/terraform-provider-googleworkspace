@@ -1,18 +1,19 @@
 # Release runbook
 
-`speria-jp/googleworkspace` community provider の GitHub Release 作成と Terraform Registry publish の手順書。
-背景と決定事項は `docs/plans/20260901-community-release.md` を参照する。
+`speria-jp/googleworkspace` の release は、`CHANGELOG.md` の見出しに日付を入れた PR を `main` に merge すると始まる。
+CI が GitHub Release を公開し、Terraform Registry から取得できることを確認する。
+初回公開の記録は `docs/plans/20260901-community-release.md` にある。
 
 ## 役割分担
 
-- GPG 鍵の生成、Registry への鍵登録、repository secrets の登録、Registry の publish 操作は人間が行う。
-- agent は keypair、passphrase、secret、Registry credential を作成、閲覧、保存しない。
-- preflight の起動、CHANGELOG の PR、tag push、draft の検証、finalize、consumer 検証、homepage 更新は agent に依頼できる。
+- **release PR の merge が公開の承認になる。** 人が内容を確認して merge する。CI は検証が通るとそのまま公開する。
+- release PR の作成、run の確認、失敗の調査は agent に依頼できる。再実行は人の確認を取ってから行う。
+- 鍵の生成、Registry への公開鍵登録、repository secrets の登録は人が行う。agent は秘密鍵、passphrase、secret、Registry credential を作成、閲覧、保存しない。
 
-必要な権限は次の通り。
+鍵の設定には次の権限が必要になる。
 
 - GitHub org `speria-jp` の admin（Registry の Signing Keys で org namespace を選ぶため）
-- repository `speria-jp/terraform-provider-googleworkspace` の admin（secrets 登録と tag push のため）
+- repository `speria-jp/terraform-provider-googleworkspace` の admin（secrets 登録のため）
 
 ## 1. 初回だけ行う設定
 
@@ -105,144 +106,72 @@ gh secret list --repo speria-jp/terraform-provider-googleworkspace
 
 秘密鍵を失っても、新しい鍵を生成して Registry に追加登録すれば以後の release は継続できる。公開済み version は Registry が保持する旧公開鍵で検証され続ける。
 
-## 2. version ごとの release 手順
+鍵を変更したあとは、次の release の `publish` job が Registry に登録された公開鍵で署名を検証する。
 
-`v0.8.0` を例にする。以降は version を読み替える。
+## 2. version ごとの release 手順
 
 ### 2.1 事前条件
 
-- `CHANGELOG.md` の `## 0.8.0 (Unreleased)` 節に内容が入っている。
-- `main` の CI が green。
-- secrets `GPG_PRIVATE_KEY` と `PASSPHRASE` が存在する。
+- `CHANGELOG.md` の先頭に `## X.Y.Z (Unreleased)` 節があり、公開する変更が記載されている。
+- `main` の CI が通っており、`vX.Y.Z` の tag がまだない。
+- Registry に公開鍵が登録され、repository secrets に `GPG_PRIVATE_KEY` と `PASSPHRASE` が設定されている。
 
-### 2.2 署名 preflight
+### 2.2 release PR
 
-Release を作らずに、snapshot build と GPG 署名だけを CI で検証する。
+見出しの 1 行だけを変更する。たとえば 0.11.0 を 2027 年 1 月 15 日に公開する場合は次の差分になる。
 
-```
-gh workflow run release.yml --repo speria-jp/terraform-provider-googleworkspace --ref main
-gh run list --repo speria-jp/terraform-provider-googleworkspace --workflow release.yml --limit 1
-gh run watch <run-id> --repo speria-jp/terraform-provider-googleworkspace --exit-status
-```
-
-`signing-preflight` job が `Verify detached checksum signature` まで成功すれば通過。`release` job はこの起動では skip される。
-失敗した場合は secrets か鍵の問題なので、直してから再実行する。preflight が通るまで tag は発行しない。
-
-### 2.3 CHANGELOG の日付を確定する PR
-
-`## 0.8.0 (Unreleased)` を既存の書式に合わせて `## 0.8.0 (September 2, 2026)` のように書き換え、PR で `main` に merge する。
-commit message は `docs(changelog): release 0.8.0` とする。
-
-### 2.4 tag の発行
-
-tag は必ず merge 済みの `main` に対して git から push する。GitHub UI の Release 作成で tag を作ると、workflow の draft 作成と衝突する。
-
-```
-git switch main
-git pull --ff-only origin main
-git log --oneline -1
-git tag -a v0.8.0 -m "v0.8.0"
-git push origin v0.8.0
-gh run list --repo speria-jp/terraform-provider-googleworkspace --workflow release.yml --limit 1
-gh run watch <run-id> --repo speria-jp/terraform-provider-googleworkspace --exit-status
+```diff
+-## 0.11.0 (Unreleased)
++## 0.11.0 (January 15, 2027)
 ```
 
-`git log` で CHANGELOG PR の merge commit が HEAD であることを確認してから tag を打つ。
-成功すると draft の GitHub Release `v0.8.0` が作られる。
+commit message は `docs(changelog): release X.Y.Z` とする。
+人が release note になる節の本文と version を確認し、PR を `main` に merge する。
 
-### 2.5 draft の検証
+### 2.3 CI の確認
 
-```
-gh release view v0.8.0 --repo speria-jp/terraform-provider-googleworkspace
-```
-
-asset が次の構成であることを確認する。
-
-- `terraform-provider-googleworkspace_0.8.0_<os>_<arch>.zip` が 14 個（darwin 2、linux 5、freebsd 4、windows 3）
-- `terraform-provider-googleworkspace_0.8.0_manifest.json`
-- `terraform-provider-googleworkspace_0.8.0_SHA256SUMS`
-- `terraform-provider-googleworkspace_0.8.0_SHA256SUMS.sig`
-
-署名と checksum を手元で検証する。
-
-```
-cd "$(mktemp -d)"
-gh release download v0.8.0 --repo speria-jp/terraform-provider-googleworkspace --pattern '*SHA256SUMS*' --pattern '*darwin_arm64.zip'
-gpg --verify terraform-provider-googleworkspace_0.8.0_SHA256SUMS.sig terraform-provider-googleworkspace_0.8.0_SHA256SUMS
-shasum -a 256 -c --ignore-missing terraform-provider-googleworkspace_0.8.0_SHA256SUMS
-unzip -l terraform-provider-googleworkspace_0.8.0_darwin_arm64.zip
+```sh
+gh run list --workflow release.yml --branch main --limit 5
+gh run watch <run-id> --exit-status
 ```
 
-`gpg --verify` が `Good signature` で登録した鍵の fingerprint を示し、`shasum` が `OK`、zip に `terraform-provider-googleworkspace_v0.8.0` と `LICENSE.txt` が入っていれば合格。
+merge に対応する run を選び、4 つの job がすべて成功したことを確認する。
 
-### 2.6 draft の finalize
+| job | 処理 |
+|---|---|
+| `prepare` | push 前後で最初の日付つき見出しの version を比較する。以前の version が読めないか同じなら後続をスキップする。新しい見出しの書式、既存 tag の有無、本文が空でないことを確認する。 |
+| `build` | runner 内だけに tag を作り、GoReleaser でビルドと署名を行う。該当節の本文を release note にして draft を作る。 |
+| `publish` | draft の配布ファイルを取得し、Registry の公開鍵で署名を検証する。checksum と各 zip の中身も確認して公開する。この時点で GitHub がビルドした commit に tag を作る。 |
+| `registry` | webhook による Registry への反映を最大 30 分待つ。空のディレクトリで対象 version を指定し、`terraform init` で署名付きの provider が入ることを確認する。 |
 
-ここで初めて public release になる。finalize 後の asset は置換しない。修正が必要なら新しい version を切る。
-release note は CHANGELOG の該当節をそのまま使う。
+### 2.4 次の変更
 
-```
-awk '/^## 0\.8\.0/{f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
-gh release edit v0.8.0 --repo speria-jp/terraform-provider-googleworkspace --draft=false --latest --notes-file notes.md
-gh release view v0.8.0 --repo speria-jp/terraform-provider-googleworkspace
-```
-
-### 2.7 Terraform Registry への初回 publish
-
-初回だけ人間が行う。2 回目以降は Registry が作る webhook が release event を受けて自動で取り込む。
-
-1. https://registry.terraform.io に GitHub で sign in する。
-2. 右上の Publish > Provider を選ぶ。
-3. organization `speria-jp`、repository `terraform-provider-googleworkspace` を選ぶ。
-4. Registry が最新 release の asset と登録済み鍵を検証する。問題がなければ terms of use に同意して Publish する。
-
-取り込みを確認する。
-
-```
-curl -s https://registry.terraform.io/v1/providers/speria-jp/googleworkspace/versions | jq '.versions[].version'
-```
-
-### 2.8 consumer 検証
-
-空のディレクトリで provider を取得し、署名検証付きで入ることを確認する。
-
-```
-cd "$(mktemp -d)"
-cat > versions.tf <<'HCL'
-terraform {
-  required_providers {
-    googleworkspace = {
-      source  = "speria-jp/googleworkspace"
-      version = "~> 0.8"
-    }
-  }
-}
-HCL
-terraform init
-```
-
-`Installed speria-jp/googleworkspace v0.8.0 (self-signed, key ID <登録した鍵の key ID>)` が出れば合格。
-
-### 2.9 後処理
-
-- repository の homepage を Registry の新ページに変える。
-
-```
-gh repo edit speria-jp/terraform-provider-googleworkspace --homepage https://registry.terraform.io/providers/speria-jp/googleworkspace/latest
-```
-
-- 初回のみ: `README.md` の「After the first Registry release」の文言を更新し、`docs/plans/20260901-community-release.md` の status を `Implemented` にする。
-- `CHANGELOG.md` に次の `## 0.9.0 (Unreleased)` 節を追加する。
+次に変更を入れる PR で、`CHANGELOG.md` の先頭に次の `## X.Y.Z (Unreleased)` 節を作り、その変更を書く。
+0.11.0 の次に機能を追加するなら 0.12.0、bug fix だけなら 0.11.1 とする。日付つきの見出しが変わらないため、公開は始まらない。
 
 ## 3. 失敗時の扱い
 
-- preflight の失敗: Release も tag も作られていないので、原因を直して再実行する。
-- draft 作成の失敗: finalize 前の draft と tag に限り、対象と理由を示して人間の確認を得た上で削除し、同じ version で再試行できる。
+### 3.1 公開前の失敗
 
-```
-gh release delete v0.8.0 --repo speria-jp/terraform-provider-googleworkspace --yes
-git push origin :refs/tags/v0.8.0
-git tag -d v0.8.0
+`prepare` では見出し、既存 tag、本文を、`build` ではビルド、署名、draft の作成を、`publish` では署名、checksum、zip の検証結果を確認する。
+公開前に止まった run では新しい release は公開されず、GitHub 上に新しい tag も作られない。残った draft は次の `build` が作り直す。
+
+原因を直し、**人の確認を取ってから**次の方法でやり直す。
+
+- secrets や Registry の鍵など repository の外を直した場合は、失敗した run の **Re-run all jobs** を選ぶ。同じ commit からやり直す。
+- `CHANGELOG.md` を含む repository 内を直した場合は、修正を `main` に merge してから次のコマンドで実行する。手動実行では push 前後の比較を省き、その時点の `main` の先頭から公開する。release PR のあとに merge された変更も含む。
+
+```sh
+gh workflow run release.yml --ref main
 ```
 
-- finalize 後の不具合: release を削除、置換しない。修正を含む新しい patch version を切る。
-- 鍵の漏えい: 失効証明書で鍵を失効させ、新しい鍵を生成して 1.3 と 1.4 をやり直す。
+### 3.2 registry の失敗
+
+GitHub Release は公開済み。release の削除や配布ファイルの置き換えは行わない。
+[Registry の provider ページ](https://registry.terraform.io/providers/speria-jp/googleworkspace/latest) で対象 version を確認する。
+未反映なら GitHub の repository の Settings → Webhooks で Registry の webhook を開き、Recent Deliveries で該当する release event の配信履歴を確認する。必要に応じて Redeliver する。
+
+### 3.3 公開後の不具合と鍵の漏えい
+
+- 公開後の不具合は release を削除、置換せず、修正を含む新しい patch version を切る。
+- 鍵が漏えいした場合は失効証明書で鍵を失効させ、新しい鍵を生成して 1.3 と 1.4 をやり直す。
