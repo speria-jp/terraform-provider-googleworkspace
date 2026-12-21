@@ -1,5 +1,9 @@
 ## 0.10.0 (Unreleased)
 
+FEATURES:
+
+* **New Resource:** `googleworkspace_drive_permissions`
+
 ## 0.9.0 (September 4, 2026)
 
 BREAKING CHANGES:

@@ -138,6 +138,7 @@ func New(version string) func() *schema.Provider {
 				"googleworkspace_chrome_policy":       resourceChromePolicy(),
 				"googleworkspace_domain":              resourceDomain(),
 				"googleworkspace_domain_alias":        resourceDomainAlias(),
+				"googleworkspace_drive_permissions":   resourceDrivePermissions(),
 				"googleworkspace_gmail_send_as_alias": resourceGmailSendAsAlias(),
 				"googleworkspace_group":               resourceGroup(),
 				"googleworkspace_group_member":        resourceGroupMember(),
