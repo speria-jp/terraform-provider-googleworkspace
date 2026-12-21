@@ -1,6 +1,6 @@
 ---
 title: googleworkspace_drive_permissions 2. resource と docs
-status: AI Critical Review Pending
+status: Ready for Autonomous Implementation
 date: 2026-12-21
 ---
 
@@ -40,6 +40,13 @@ func driveCallerEmail(ctx context.Context, svc *drive.Service) (string, error)
 // type = "user" の権限への Update と Delete は、ほかの変更を全部送ったあとに送る。最初のエラーで止める。
 func applyDrivePermissionChanges(ctx context.Context, svc *drive.Service, fileID, callerEmail string, changes drivePermissionChanges) error
 
+// changes の Update と Delete の permission ID を current（API から読み直した直接付与）で引き、
+// どれかが current にないか、current での key()（type と email_address か domain）が changes の値と違えば、
+// 違う permission ID と付与先を並べ、refresh して plan をやり直すよう促すエラーを返す。
+// permission ID は付与先に紐づき、グループのメールアドレスは変えられるので、旧 state の ID のまま送ると
+// 同じアドレスを引き継いだ別の付与先ではなく、旧い付与先の権限を変えてしまうのを防ぐ。
+func checkDrivePermissionTargets(current []drivePermission, changes drivePermissionChanges) error
+
 // Drive API のエラーを diag にする。404 は state から消さず、item がないか、
 // なりすますユーザーから見えない（organizer でない）ことと、外で消したなら terraform state rm で外すことを伝える。
 // 404 以外はそのまま返す。
@@ -76,13 +83,15 @@ func driveAPIError(err error, fileID string) diag.Diagnostics
 | 外す | `permissions.delete` | |
 | 実行ユーザーを調べる | `about.get` | `fields = "user(emailAddress)"`。更新と削除で 1 回呼ぶ |
 
+Update では、変更を送る前の `permissions.list` を 1 回足す（上の CRUD の Update を参照）。
+
 ### CRUD
 
 | 操作 | 動き |
 |:--|:--|
 | Read | `listDirectDrivePermissions` の結果を `permissions` に入れる。import のときは ID を `file_id` に入れる |
 | Create | `validateDrivePermissions`、`listDirectDrivePermissions`、`diffDrivePermissions` の順に進める。`Update` か `Delete` があれば何も変えずにエラーで止め、違う権限を文言に並べて import を促す。なければ `Create` の権限を作り、`listDirectDrivePermissions` で読み直して `permissions` に入れてから、最後に ID を `file_id` にする。ID を入れたあとは API を呼ばない。途中で失敗したら ID を入れずにエラーを返す |
-| Update | `validateDrivePermissions` のあと、state の旧値と宣言を `diffDrivePermissions` に渡し、`driveCallerEmail` の結果と一緒に `applyDrivePermissionChanges` で送って Read する |
+| Update | `validateDrivePermissions` のあと、state の旧値と宣言を `diffDrivePermissions` に渡す。変更を送る直前に `listDirectDrivePermissions` で直接付与を読み直し、`checkDrivePermissionTargets` で `Update` と `Delete` の permission ID と付与先の対応が旧 state から変わっていないことを確かめる。変わっていれば権限を変える request を 1 回も送らずにエラーで止め、refresh して plan をやり直すよう促す。変わっていなければ `driveCallerEmail` の結果と一緒に `applyDrivePermissionChanges` で送って Read する |
 | Delete | state の権限を全部 `Delete` に入れて `applyDrivePermissionChanges` で外す。実行ユーザー自身の権限は最後になる |
 
 どの操作でも Drive API の 404 は `driveAPIError` を通し、state から消さずにエラーにする。
@@ -113,6 +122,7 @@ func driveAPIError(err error, fileID string) diag.Diagnostics
 - Create: 宣言にない直接付与があると、権限を変える request を 1 回も送らずにエラーになる
 - Create: 最後の `permissions.list` が失敗すると ID が空のままエラーになる。続けて作成をやり直すと、既存と作った直接付与を取り込み、`permissions.delete` を 1 回も送らない
 - `applyDrivePermissionChanges`: 追加、role の変更、削除の順に送り、実行ユーザー自身の権限の変更と削除はその後に送る。group の追加に `sendNotificationEmail=false` が付く
+- Update: state で `group:a@example.com`（reader）の permission ID が、読み直すと `group:b@example.com` を指している（アドレスを別のグループに引き継いだ）とき、宣言で `a@example.com` を writer に変えると、`permissions.update`、`create`、`delete` を 1 回も送らずにエラーになり、文言に permission ID と読み直した付与先が入る。state の permission ID が読み直した直接付与にないときも同じく止まる
 - 404: Read がエラーを返し、ID が state から消えない
 
 acceptance test は書かない（親の plan の「やらないこと」）。実行する Workspace の組織と、organizer になっている共有ドライブの fixture がないためである。API への送り方は上の test で確かめる。
