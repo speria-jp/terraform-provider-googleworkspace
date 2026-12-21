@@ -8,6 +8,7 @@ description: |-
   The impersonated user must be an organizer of the shared drive. Include this user in the drive root resource with type = "user" and role = "organizer".
   For each folder, set depends_on to the drive root resource so Terraform removes folder permissions first during destroy. Otherwise, the caller can lose access before Terraform removes those permissions.
   If creation would remove an existing direct permission or change its role, Terraform stops before making changes. Run terraform import and review the changes with terraform plan. New grants do not send notification emails.
+  If an apply fails, run terraform plan again without -refresh=false. When an update only removes permissions and fails, Terraform state can show permissions as removed even though they still grant access.
   Destroy removes all direct permissions, including the caller's organizer role on the drive root. Removing a drive member or reducing their role can also remove their direct permissions on files and folders in the drive. The next plan proposes restoring any such permissions declared on those items.
   A Drive API 404 stops the operation and keeps the resource in state because the item may be inaccessible. If you deleted the item outside Terraform, remove the resource with terraform state rm.
 ---
@@ -23,6 +24,8 @@ The impersonated user must be an organizer of the shared drive. Include this use
 For each folder, set `depends_on` to the drive root resource so Terraform removes folder permissions first during destroy. Otherwise, the caller can lose access before Terraform removes those permissions.
 
 If creation would remove an existing direct permission or change its role, Terraform stops before making changes. Run `terraform import` and review the changes with `terraform plan`. New grants do not send notification emails.
+
+If an apply fails, run `terraform plan` again without `-refresh=false`. When an update only removes permissions and fails, Terraform state can show permissions as removed even though they still grant access.
 
 **Destroy removes all direct permissions**, including the caller's organizer role on the drive root. Removing a drive member or reducing their role can also remove their direct permissions on files and folders in the drive. The next plan proposes restoring any such permissions declared on those items.
 

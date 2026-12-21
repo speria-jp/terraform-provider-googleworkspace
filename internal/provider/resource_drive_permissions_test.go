@@ -391,50 +391,56 @@ func TestResourceDrivePermissionsValidateBeforeRequests(t *testing.T) {
 func TestResourceDrivePermissionsUpdateErrorState(t *testing.T) {
 	a := drivePermission{ID: "g1", Type: "group", EmailAddress: "a@example.com", Role: "reader"}
 	b := drivePermission{ID: "g2", Type: "group", EmailAddress: "b@example.com", Role: "reader"}
+	promoteA := map[string]interface{}{"type": a.Type, "email_address": a.EmailAddress, "role": "writer"}
+	replaceWithB := map[string]interface{}{"type": b.Type, "email_address": b.EmailAddress, "role": b.Role}
 	listA := driveStep{request: listGrants, response: `{"permissions":[` + groupGrant + `]}`}
 	listBoth := driveStep{request: listGrants, response: `{"permissions":[` + groupGrant + `,{"id":"g2","type":"group","emailAddress":"b@example.com","role":"reader"}]}`}
 	about := driveStep{request: "GET /drive/v3/about", response: `{"user":{"emailAddress":"admin@example.com"}}`}
 	createB := driveStep{request: "POST " + permissionsPath, body: map[string]string{"type": "group", "emailAddress": b.EmailAddress, "role": b.Role}}
-	deleteA := driveStep{request: "DELETE " + permissionsPath + "/g1"}
-	deleteFailed := driveStep{request: deleteA.request, status: http.StatusForbidden, response: `{"error":{"code":403,"message":"delete failed"}}`}
+	updateA := driveStep{request: "PATCH " + permissionsPath + "/g1", body: map[string]string{"role": "writer"}}
+	updateFailed := driveStep{request: updateA.request, body: updateA.body, status: http.StatusForbidden, response: `{"error":{"code":403,"message":"update failed"}}`}
+	deleteFailed := driveStep{request: "DELETE " + permissionsPath + "/g1", status: http.StatusForbidden, response: `{"error":{"code":403,"message":"delete failed"}}`}
 	listFailed := driveStep{request: listGrants, status: http.StatusInternalServerError, response: `{"error":{"code":500,"message":"list failed"}}`}
 
 	for _, tt := range []struct {
 		name       string
-		replace    bool
+		desired    map[string]interface{}
 		steps      []driveStep
 		want       []drivePermission
 		wantErrors []string
 	}{
 		{
-			name:       "list before removal returns 404",
+			name:       "list before role change returns 404",
+			desired:    promoteA,
 			steps:      []driveStep{{request: listGrants, status: http.StatusNotFound}},
 			want:       []drivePermission{a},
 			wantErrors: []string{"404", "terraform state rm"},
 		},
 		{
-			name:       "removal fails",
-			steps:      []driveStep{listA, about, deleteFailed, listA},
+			name:       "role change fails",
+			desired:    promoteA,
+			steps:      []driveStep{listA, about, updateFailed, listA},
 			want:       []drivePermission{a},
-			wantErrors: []string{"delete failed"},
+			wantErrors: []string{"update failed"},
 		},
 		{
 			name:       "create succeeds and removal fails",
-			replace:    true,
+			desired:    replaceWithB,
 			steps:      []driveStep{listA, about, createB, deleteFailed, listBoth},
 			want:       []drivePermission{a, b},
 			wantErrors: []string{"delete failed"},
 		},
 		{
 			name:       "removal and subsequent read fail",
-			replace:    true,
+			desired:    replaceWithB,
 			steps:      []driveStep{listA, about, createB, deleteFailed, listFailed},
 			want:       []drivePermission{a},
 			wantErrors: []string{"delete failed", "list failed", "refresh", "-refresh=false", "plan", "destroy"},
 		},
 		{
-			name:       "removal succeeds and subsequent read fails",
-			steps:      []driveStep{listA, about, deleteA, listFailed},
+			name:       "role change succeeds and subsequent read fails",
+			desired:    promoteA,
+			steps:      []driveStep{listA, about, updateA, listFailed},
 			want:       []drivePermission{a},
 			wantErrors: []string{"list failed", "refresh", "-refresh=false"},
 		},
@@ -447,11 +453,9 @@ func TestResourceDrivePermissionsUpdateErrorState(t *testing.T) {
 			if diags := resource.ReadContext(t.Context(), d, client); diags.HasError() {
 				t.Fatal(diags)
 			}
-			config := map[string]interface{}{"file_id": "file1"}
-			if tt.replace {
-				config["permissions"] = []interface{}{
-					map[string]interface{}{"type": b.Type, "email_address": b.EmailAddress, "role": b.Role},
-				}
+			config := map[string]interface{}{
+				"file_id":     "file1",
+				"permissions": []interface{}{tt.desired},
 			}
 			state := d.State()
 			diff, err := resource.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), client)

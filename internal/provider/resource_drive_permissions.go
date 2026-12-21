@@ -32,6 +32,8 @@ func resourceDrivePermissions() *schema.Resource {
 			"Otherwise, the caller can lose access before Terraform removes those permissions.\n\n" +
 			"If creation would remove an existing direct permission or change its role, Terraform stops before making changes. " +
 			"Run `terraform import` and review the changes with `terraform plan`. New grants do not send notification emails.\n\n" +
+			"If an apply fails, run `terraform plan` again without `-refresh=false`. " +
+			"When an update only removes permissions and fails, Terraform state can show permissions as removed even though they still grant access.\n\n" +
 			"**Destroy removes all direct permissions**, including the caller's organizer role on the drive root. " +
 			"Removing a drive member or reducing their role can also remove their direct permissions on files and folders in the drive. " +
 			"The next plan proposes restoring any such permissions declared on those items.\n\n" +
@@ -180,7 +182,8 @@ func readDrivePermissions(ctx context.Context, d *schema.ResourceData, svc *driv
 }
 
 func resourceDrivePermissionsUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	// Keep the previous state until we can replace the planned values with observed grants.
+	// Preserve the previous state in Resource.Apply until we can read the grants.
+	// The SDK can still substitute the planned set for removal-only updates.
 	d.Partial(true)
 	old, next := d.GetChange("permissions")
 	desired := expandDrivePermissions(next)
@@ -214,7 +217,7 @@ func resourceDrivePermissionsUpdate(ctx context.Context, d *schema.ResourceData,
 		return append(diags, diag.Diagnostic{
 			Severity: diag.Error,
 			Summary:  "Could not verify Drive permissions after the update",
-			Detail:   "Some permission changes may have succeeded. Terraform kept the previous state. Run terraform plan or terraform destroy again with refresh enabled (omit -refresh=false).",
+			Detail:   "Some permission changes may have succeeded. Run terraform plan or terraform destroy again with refresh enabled (omit -refresh=false).",
 		})
 	}
 	d.Partial(false)
