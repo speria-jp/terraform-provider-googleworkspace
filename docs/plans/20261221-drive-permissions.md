@@ -38,6 +38,7 @@ date: 2026-12-21
 - 既定の scope（`DefaultClientScopes`）に drive を足すこと
 - acceptance test と sweeper
 - 利用側リポジトリの変更、tag、release
+- 実行ユーザーが group 経由でだけ organizer になっている構成での削除の順番。前提で実行ユーザーを `user` としてルートに直接宣言させるため、扱わない
 
 ## 具体例
 
@@ -69,6 +70,10 @@ resource "googleworkspace_drive_permissions" "root" {
 
 resource "googleworkspace_drive_permissions" "partner" {
   file_id = local.drive_folder_ids.partner
+
+  # destroy でフォルダの共有をルートより先に外すため。ルートを先に外すと実行ユーザーが
+  # organizer でなくなり、フォルダの共有を外せずに残る
+  depends_on = [googleworkspace_drive_permissions.root]
 
   permissions {
     type          = "group"
@@ -141,7 +146,9 @@ state の `permissions` には直接付与の 2 件だけが入る。`admin@exam
 - 制限で「フォルダを共有できるのは organizer だけ」にした共有ドライブでは、フォルダの共有を変えられるのも organizer だけである
 - 管理者バイパス（`useDomainAdminAccess`）は `file_id` が共有ドライブの ID のときにしか効かず、フォルダには使えない
 
-前提を満たさないと API が 403 か 404 を返し、resource はエラーで止まる。利用側では plan と apply をするユーザーを対象の共有ドライブの organizer にし、ルートの宣言にも含める。
+前提を満たさないと API が 403 か 404 を返し、resource はエラーで止まる。利用側では plan と apply をするユーザーを対象の共有ドライブの organizer にし、ルートの宣言にも `type = "user"` で含める。
+
+同じ共有ドライブのフォルダの resource には、ルートの resource への `depends_on` を書く。Terraform は依存のない resource を並列に destroy するため、ルートが先に外れると実行ユーザーが organizer でなくなり、フォルダの共有を外せずに残る。`depends_on` があればフォルダの destroy がルートより先に終わる（作成ではルートが先になる）。具体例と example と docs（`Description`）にこれを書く。
 
 ### 認証と scope
 
@@ -159,9 +166,14 @@ state の `permissions` には直接付与の 2 件だけが入る。`admin@exam
 
 ### 作成、更新、削除
 
-- 作成: 今の直接付与を読み、宣言にない権限か role の違う権限があれば、何も変えずにエラーで止めて `terraform import` を促す。宣言と同じ権限はそのまま取り込み、足りない権限だけを作る。plan に出ない削除と role の変更を起こさないためである。全部作れてから state に入れるので、途中で失敗しても次の apply で作った分が取り込まれる
-- 更新: plan の前に読み直した state と宣言の差分を、追加、role の変更、削除の順に送る。入れ替えのときに権限が途切れないよう、外す変更を最後にする
-- 削除（destroy）: state にある直接付与を全部外す。ルートなら実行したユーザーの organizer も外れ、以後その共有ドライブを扱えなくなる。戻すには管理コンソールでメンバーに戻す
+- 作成: 今の直接付与を読み、宣言にない権限か role の違う権限があれば、何も変えずにエラーで止めて `terraform import` を促す。宣言と同じ権限はそのまま取り込み、足りない権限だけを作る。plan に出ない削除と role の変更を起こさないためである
+- 作成で ID を設定するのは最後にする。足りない権限を全部作り、直接付与を読み直して `permissions` を state に書けてから ID を `file_id` にし、そのあと失敗し得る API 呼び出しをしない。作成の途中か最後の読み直しで失敗したときは ID を設定せずにエラーを返す。ID がなければ Terraform は resource を state に残さず tainted にもしないので、次の apply は destroy を挟まずに作成をやり直し、作った分と既存の直接付与を取り込む。ID を先に設定すると、読み直しの一時的な失敗で resource が tainted になり、次の apply の destroy が取り込んだ既存の直接付与まで外し、ルートでは作り直しに要る organizer も失う
+- 更新: plan の前に読み直した state と宣言の差分を、追加、role の変更、削除の順に送る。入れ替えのときに権限が途切れないよう、外す変更を最後にする。実行ユーザー自身の権限（`about.get` の `user.emailAddress` と一致する `type = "user"` の権限）への role の変更と削除は、ほかの変更を全部送ったあとに送る。先に送ると以後の変更が 403 で止まる
+- 削除（destroy）: state にある直接付与を全部外す。実行ユーザー自身の権限は最後に外す（更新と同じ理由）。ルートなら実行したユーザーの organizer も外れ、以後その共有ドライブを扱えなくなる。戻すには管理コンソールでメンバーに戻す
+- ルートでメンバーを外すか role を下げると、その人に配下のフォルダやファイルで直接付与した権限も外れることがある。[共有ドライブの説明](https://developers.google.com/workspace/drive/api/guides/about-shareddrives)にはそう書かれているが、[共有の説明](https://developers.google.com/workspace/drive/api/guides/manage-sharing)には親から外しても子の直接付与は残ると書かれており、どちらになるかは実環境で試すまでわからない。ルートの更新と destroy の両方で起き得て、plan にはルートの 1 件の変更しか出ない。provider はルートの変更をそのまま送り、この副作用を docs（`Description`）に書く。外れた直接付与は、配下の resource で宣言していれば次の plan に戻す差分が出るが、宣言していなければ戻らない
+- PR 2 の test に次を足す
+  - 作成で、最後の `permissions.list` が失敗すると ID が空のままエラーになる。続けて作成をやり直すと、既存と作った直接付与を取り込み、`permissions.delete` を 1 回も送らない
+  - 更新と destroy で、実行ユーザー自身の権限の変更と削除がほかの変更より後に送られる
 - 権限を作るときは通知メールを送らない（`user` と `group` で `sendNotificationEmail = false`。ほかの type では API がこの指定を受け付けない）
 - 404: Drive API は消えた item にも見えない item にも 404 を返す。そこで 404 を「消えた」とみなして state から消すことはせず、エラーで止める。既存の resource は 404 なら state から消して作り直すが、Drive で同じことをすると organizer でないユーザーの plan に権限を作る差分が出る。外で消した item は `terraform state rm` で外す
 
@@ -226,6 +238,9 @@ flowchart LR
 ### Agent-resolvable Decisions
 
 - 関数とファイルの名前、エラーと `Description` の文言、test のケースの分け方
+- ルートでメンバーを外すか role を下げたときの副作用（「作成、更新、削除」）は、止めずに docs に書く。人が承認した更新と削除の扱いを変えずに済み、画面で操作しても同じことが起きるためである。選ばなかった案は次のとおり
+  - ルートでの削除と降格をエラーで止める案: 画面で足されたメンバーを Terraform で外せず、ルートの destroy でメンバーが残る
+  - 削除と降格の前に配下の直接付与を検索して止める案: 共有ドライブ内の全 item を検索することになり、実装が広がる
 
 ## あとで修正すること
 
