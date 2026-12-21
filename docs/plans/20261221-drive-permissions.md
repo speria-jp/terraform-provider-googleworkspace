@@ -1,6 +1,6 @@
 ---
 title: 共有ドライブとフォルダの権限を管理する googleworkspace_drive_permissions を追加する
-status: AI Critical Review Pending
+status: Ready for Autonomous Implementation
 date: 2026-12-21
 ---
 
