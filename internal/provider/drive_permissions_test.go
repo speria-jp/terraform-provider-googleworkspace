@@ -168,3 +168,86 @@ func TestValidateDrivePermissions(t *testing.T) {
 		})
 	}
 }
+
+func TestDiffDrivePermissions(t *testing.T) {
+	admin := drivePermission{ID: "u1", Type: "user", EmailAddress: "admin@example.com", Role: "organizer"}
+	employees := drivePermission{ID: "g1", Type: "group", EmailAddress: "employees@example.com", Role: "reader"}
+	partners := drivePermission{Type: "group", EmailAddress: "partners@example.com", Role: "writer"}
+	promoted := drivePermission{Type: "group", EmailAddress: "employees@example.com", Role: "fileOrganizer"}
+	updated := drivePermission{ID: "g1", Type: "group", EmailAddress: "employees@example.com", Role: "fileOrganizer"}
+	anyone := drivePermission{ID: "a1", Type: "anyone", Role: "reader"}
+
+	tests := []struct {
+		name    string
+		current []drivePermission
+		desired []drivePermission
+		want    drivePermissionChanges
+	}{
+		{
+			name:    "add grant",
+			desired: []drivePermission{partners},
+			want:    drivePermissionChanges{Create: []drivePermission{partners}},
+		},
+		{
+			name:    "change role using current ID",
+			current: []drivePermission{employees},
+			desired: []drivePermission{promoted},
+			want:    drivePermissionChanges{Update: []drivePermission{updated}},
+		},
+		{
+			name:    "remove all grants",
+			current: []drivePermission{admin, employees},
+			want:    drivePermissionChanges{Delete: []drivePermission{admin, employees}},
+		},
+		{
+			name:    "unchanged grants in different order",
+			current: []drivePermission{admin, employees},
+			desired: []drivePermission{
+				{Type: "group", EmailAddress: "employees@example.com", Role: "reader"},
+				{Type: "user", EmailAddress: "admin@example.com", Role: "organizer"},
+			},
+		},
+		{
+			name:    "add, update, remove and keep grants",
+			current: []drivePermission{admin, employees, anyone},
+			desired: []drivePermission{
+				partners, promoted,
+				{Type: "user", EmailAddress: "admin@example.com", Role: "organizer"},
+			},
+			want: drivePermissionChanges{
+				Create: []drivePermission{partners},
+				Update: []drivePermission{updated},
+				Delete: []drivePermission{anyone},
+			},
+		},
+		{
+			name: "match domains by name and anyone by type",
+			current: []drivePermission{
+				{ID: "d1", Type: "domain", Domain: "example.com", Role: "reader"},
+				anyone,
+			},
+			desired: []drivePermission{
+				{Type: "anyone", Role: "commenter"},
+				{Type: "domain", Domain: "partner.example.com", Role: "reader"},
+				{Type: "domain", Domain: "example.com", Role: "writer"},
+			},
+			want: drivePermissionChanges{
+				Create: []drivePermission{{Type: "domain", Domain: "partner.example.com", Role: "reader"}},
+				Update: []drivePermission{
+					{ID: "a1", Type: "anyone", Role: "commenter"},
+					{ID: "d1", Type: "domain", Domain: "example.com", Role: "writer"},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := diffDrivePermissions(tt.current, tt.desired)
+			if !slices.Equal(got.Create, tt.want.Create) ||
+				!slices.Equal(got.Update, tt.want.Update) ||
+				!slices.Equal(got.Delete, tt.want.Delete) {
+				t.Errorf("diffDrivePermissions() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

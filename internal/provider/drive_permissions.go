@@ -87,3 +87,39 @@ func validateDrivePermissions(perms []drivePermission) error {
 	}
 	return nil
 }
+
+type drivePermissionChanges struct {
+	Create []drivePermission
+	Update []drivePermission
+	Delete []drivePermission
+}
+
+func diffDrivePermissions(current, desired []drivePermission) drivePermissionChanges {
+	unmatched := make(map[string]drivePermission, len(current))
+	for _, p := range current {
+		unmatched[p.key()] = p
+	}
+
+	var changes drivePermissionChanges
+	for _, want := range desired {
+		key := want.key()
+		have, ok := unmatched[key]
+		if !ok {
+			changes.Create = append(changes.Create, want)
+			continue
+		}
+		delete(unmatched, key)
+		if have.Role != want.Role {
+			have.Role = want.Role
+			changes.Update = append(changes.Update, have)
+		}
+	}
+
+	// Keep deletions in input order.
+	for _, p := range current {
+		if _, ok := unmatched[p.key()]; ok {
+			changes.Delete = append(changes.Delete, p)
+		}
+	}
+	return changes
+}
