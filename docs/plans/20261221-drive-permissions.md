@@ -170,7 +170,7 @@ state の `permissions` には直接付与の 2 件だけが入る。`admin@exam
 - 作成で ID を設定するのは最後にする。足りない権限を全部作り、直接付与を読み直して `permissions` を state に書けてから ID を `file_id` にし、そのあと失敗し得る API 呼び出しをしない。作成の途中か最後の読み直しで失敗したときは ID を設定せずにエラーを返す。ID がなければ Terraform は resource を state に残さず tainted にもしないので、次の apply は destroy を挟まずに作成をやり直し、作った分と既存の直接付与を取り込む。ID を先に設定すると、読み直しの一時的な失敗で resource が tainted になり、次の apply の destroy が取り込んだ既存の直接付与まで外し、ルートでは作り直しに要る organizer も失う
 - 更新: plan の前に読み直した state と宣言の差分を、追加、role の変更、削除の順に送る。入れ替えのときに権限が途切れないよう、外す変更を最後にする。実行ユーザー自身の権限（`about.get` の `user.emailAddress` と一致する `type = "user"` の権限）への role の変更と削除は、ほかの変更を全部送ったあとに送る。先に送ると以後の変更が 403 で止まる
 - 削除（destroy）: state にある直接付与を全部外す。実行ユーザー自身の権限は最後に外す（更新と同じ理由）。ルートなら実行したユーザーの organizer も外れ、以後その共有ドライブを扱えなくなる。戻すには管理コンソールでメンバーに戻す
-- ルートでメンバーを外すか role を下げると、その人に配下のフォルダやファイルで直接付与した権限も外れることがある。[共有ドライブの説明](https://developers.google.com/workspace/drive/api/guides/about-shareddrives)にはそう書かれているが、[共有の説明](https://developers.google.com/workspace/drive/api/guides/manage-sharing)には親から外しても子の直接付与は残ると書かれており、どちらになるかは実環境で試すまでわからない。ルートの更新と destroy の両方で起き得て、plan にはルートの 1 件の変更しか出ない。provider はルートの変更をそのまま送り、この副作用を docs（`Description`）に書く。外れた直接付与は、配下の resource で宣言していれば次の plan に戻す差分が出るが、宣言していなければ戻らない
+- ルートでメンバーを外すか role を下げると、その人に配下のフォルダやファイルで直接付与した権限も外れることがある。[共有ドライブの説明](https://developers.google.com/workspace/drive/api/guides/about-shareddrives)にはそう書かれているが、[共有の説明](https://developers.google.com/workspace/drive/api/guides/manage-sharing)には親から外しても子の直接付与は残ると書かれており、どちらになるかは実環境で試すまでわからない。ルートの更新と destroy の両方で起き得て、plan にはルートの 1 件の変更しか出ない。provider はルートの変更をそのまま送り、この副作用を docs（`Description`）に書く（Default Decisions）。外れた直接付与は、配下の resource で宣言していれば次の plan に戻す差分が出るが、宣言していなければ戻らない
 - PR 2 の test に次を足す
   - 作成で、最後の `permissions.list` が失敗すると ID が空のままエラーになる。続けて作成をやり直すと、既存と作った直接付与を取り込み、`permissions.delete` を 1 回も送らない
   - 更新と destroy で、実行ユーザー自身の権限の変更と削除がほかの変更より後に送られる
@@ -221,6 +221,7 @@ flowchart LR
 - 共有ドライブのメンバーも同じ resource で扱い、`file_id` に共有ドライブの ID を渡す
 - サードパーティ製の provider に drive scope を渡さず、この provider の既存の認証に Drive API v3 の client を載せる。Drive API の有効化と DWD への scope の追加は利用側の適用時に人が行う
 - 「方針」の前提、404 の扱い、作成と更新と削除の扱い、通知メールを送らないこと、既定の scope に drive を足さないこと（plan を書く前に伝えた形で人が OK した）
+- ルートでメンバーを外すか role を下げたときに配下の直接付与が外れ得ることは許し、ルートの変更をそのまま送って docs に書く。外れた共有は運用で戻す（plan のレビューのあとに人が決めた）
 
 選択しなかった案
 
@@ -230,6 +231,8 @@ flowchart LR
 - 作成時に既存の直接付与があれば一律に止める案: 宣言と同じ権限も取り込めず、作成が途中で失敗したときにやり直せない
 - destroy で state から外すだけにする案: 外したつもりの権限が残り、見えてはいけない人に見え続ける
 - 通知メールを送る案（API の既定）: 宣言を変えたときや画面との差を直すたびにメールが届く
+- ルートでの削除と降格をエラーで止める案: ルートのメンバーを外すには画面を使うことになり、ルートの destroy でもメンバーが残る
+- 削除と降格の前に配下の直接付与を探して止める案: 共有ドライブ内の全 item の権限を調べることになり、実装が広がり、plan と apply も遅くなる
 
 ### Human Decisions Required
 
@@ -238,9 +241,6 @@ flowchart LR
 ### Agent-resolvable Decisions
 
 - 関数とファイルの名前、エラーと `Description` の文言、test のケースの分け方
-- ルートでメンバーを外すか role を下げたときの副作用（「作成、更新、削除」）は、止めずに docs に書く。人が承認した更新と削除の扱いを変えずに済み、画面で操作しても同じことが起きるためである。選ばなかった案は次のとおり
-  - ルートでの削除と降格をエラーで止める案: 画面で足されたメンバーを Terraform で外せず、ルートの destroy でメンバーが残る
-  - 削除と降格の前に配下の直接付与を検索して止める案: 共有ドライブ内の全 item を検索することになり、実装が広がる
 
 ## あとで修正すること
 
