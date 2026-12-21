@@ -1,6 +1,6 @@
 ---
 title: CHANGELOG の日付の確定から release を CI で最後まで行う
-status: AI Critical Review Pending
+status: Ready for Autonomous Implementation
 date: 2026-12-21
 ---
 
@@ -208,6 +208,17 @@ AGENTS.md
 
 - 構造 index の `RELEASING.md` の説明を新しい中身に合わせる
 - 構造 index に `CHANGELOG.md` の行を足す。変更は先頭の `## X.Y.Z (Unreleased)` の節に書き、節がなければ足すこと。見出しに日付を入れた PR の merge で release が始まること
+
+## 実装の順番
+
+前の段の検証が通ってから次の段に進む。各段の検証は「Verifier」の該当する項目である。
+
+1. `scripts/changelog.sh` を作り、「Verifier」の `bash -n`、`shellcheck`、`scripts/changelog.sh` の項目で確かめる
+2. `scripts/verify-release.sh` を作り、「Verifier」の `bash -n`、`shellcheck`、`scripts/verify-release.sh` の項目で確かめる
+3. `.goreleaser.yml` に `replace_existing_draft` と `target_commitish` を足して `changelog` の節を消し、`goreleaser check` で確かめる
+4. `.github/workflows/release.yml` を書き直す。1〜3 の script と設定を呼ぶので最後に組み立て、`actionlint` と、trigger、job ごとの権限、secret、action の SHA 固定の YAML での確認を行う
+5. `RELEASING.md` と `AGENTS.md` を 4 までの中身に合わせて更新する
+6. 全体に `git grep` をかけ、利用側リポジトリの名前と実環境の値が入っていないことを確かめる
 
 ## Verifier
 
