@@ -1,6 +1,6 @@
 ---
 title: googleworkspace_drive_permissions 2. resource と docs
-status: Implemented
+status: Ready for Autonomous Implementation
 date: 2026-12-21
 ---
 
@@ -91,7 +91,7 @@ Update では、変更を送る前の `permissions.list` を 1 回足す（上�
 |:--|:--|
 | Read | `listDirectDrivePermissions` の結果を `permissions` に入れる。import のときは ID を `file_id` に入れる |
 | Create | `validateDrivePermissions`、`listDirectDrivePermissions`、`diffDrivePermissions` の順に進める。`Update` か `Delete` があれば何も変えずにエラーで止め、違う権限を文言に並べて import を促す。なければ `Create` の権限を作り、`listDirectDrivePermissions` で読み直して `permissions` に入れてから、最後に ID を `file_id` にする。ID を入れたあとは API を呼ばない。途中で失敗したら ID を入れずにエラーを返す |
-| Update | `validateDrivePermissions` のあと、state の旧値と宣言を `diffDrivePermissions` に渡す。変更を送る直前に `listDirectDrivePermissions` で直接付与を読み直し、`checkDrivePermissionTargets` で `Update` と `Delete` の permission ID と付与先の対応が旧 state から変わっていないことを確かめる。変わっていれば権限を変える request を 1 回も送らずにエラーで止め、refresh して plan をやり直すよう促す。変わっていなければ `driveCallerEmail` の結果と一緒に `applyDrivePermissionChanges` で送って Read する |
+| Update | 最初に `d.Partial(true)` にする。SDK は Update がエラーを返すと宣言値を state に保存するので、これがないと送っていない変更が state に入り、refresh しない次の plan で差分が出なくなる。`validateDrivePermissions` のあと、state の旧値と宣言を `diffDrivePermissions` に渡す。変更を送る直前に `listDirectDrivePermissions` で直接付与を読み直し、`checkDrivePermissionTargets` で `Update` と `Delete` の permission ID と付与先の対応が旧 state から変わっていないことを確かめる。変わっていれば権限を変える request を 1 回も送らずにエラーで止め、refresh して plan をやり直すよう促す。変わっていなければ `driveCallerEmail` の結果と一緒に `applyDrivePermissionChanges` で送る。`applyDrivePermissionChanges` は成功しても失敗しても、続けて Read で直接付与を読み直す（一部の変更だけ送れた場合に、実際の権限を state に残すため）。読み直して `permissions` に入れるのに成功したら `d.Partial(false)` に戻し、`applyDrivePermissionChanges` が失敗していればそのエラーを返す。SDK は `Partial(true)` のままだと `d.Set` した値も捨てて旧 state 全体を保存するので、`Partial(false)` に戻すのは読み直しが成功したときに限る。読み直しに失敗したら `Partial(true)` のまま、変更の一部が送られたかもしれないので refresh してから（`-refresh=false` を付けずに）plan か destroy をやり直すよう伝えるエラーを、`applyDrivePermissionChanges` のエラーと一緒に返す。権限を変える request を送る前に失敗したときは `Partial(true)` のままエラーを返す |
 | Delete | state の権限を全部 `Delete` に入れて `applyDrivePermissionChanges` で外す。実行ユーザー自身の権限は最後になる |
 
 どの操作でも Drive API の 404 は `driveAPIError` を通し、state から消さずにエラーにする。
@@ -123,6 +123,8 @@ Update では、変更を送る前の `permissions.list` を 1 回足す（上�
 - Create: 最後の `permissions.list` が失敗すると ID が空のままエラーになる。続けて作成をやり直すと、既存と作った直接付与を取り込み、`permissions.delete` を 1 回も送らない
 - `applyDrivePermissionChanges`: 追加、role の変更、削除の順に送り、実行ユーザー自身の権限の変更と削除はその後に送る。group の追加に `sendNotificationEmail=false` が付く
 - Update: state で `group:a@example.com`（reader）の permission ID が、読み直すと `group:b@example.com` を指している（アドレスを別のグループに引き継いだ）とき、宣言で `a@example.com` を writer に変えると、`permissions.update`、`create`、`delete` を 1 回も送らずにエラーになり、文言に permission ID と読み直した付与先が入る。state の permission ID が読み直した直接付与にないときも同じく止まる
+- Update: 権限を外す変更で、送る前の `permissions.list` が 404 を返すとエラーになり、state の `permissions` に外す予定の権限が残る（宣言値が保存されない）。`permissions.delete` が失敗したときも同じく旧値が残る
+- Update: 共有先を `group:a@example.com` から `group:b@example.com` に変え、b の `permissions.create` が成功して a の `permissions.delete` が失敗したとき、エラーになり、読み直した実際の直接付与（a と b の両方。b の permission ID を含む）が state の `permissions` に入る。同じ場面で読み直しの `permissions.list` も失敗したときは、state が旧値のままで、エラーの文言に refresh してからやり直すことが入る
 - 404: Read がエラーを返し、ID が state から消えない
 
 acceptance test は書かない（親の plan の「やらないこと」）。実行する Workspace の組織と、organizer になっている共有ドライブの fixture がないためである。API への送り方は上の test で確かめる。
