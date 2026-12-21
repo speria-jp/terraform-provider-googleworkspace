@@ -124,14 +124,8 @@ jobs:
         with:
           terraform_version: 1.14.6
           terraform_wrapper: false
-      - name: Wait for the Registry to list the version
-        timeout-minutes: 30
-        run: |
-          until curl -fsSL https://registry.terraform.io/v1/providers/speria-jp/googleworkspace/versions |
-            jq -e 'any(.versions[]; .version == env.VERSION)' > /dev/null; do
-            sleep 30
-          done
       - name: Install the signed provider from the Registry
+        timeout-minutes: 30
         run: |
           cd "$(mktemp -d)"
           cat > versions.tf <<HCL
@@ -144,6 +138,12 @@ jobs:
             }
           }
           HCL
-          terraform init -input=false -no-color | tee init.log
+          # The Registry may serve a stale version list for a while after ingestion,
+          # so wait by retrying init itself rather than by polling the list.
+          until terraform init -input=false -no-color > init.log 2>&1; do
+            tail -n 3 init.log
+            sleep 30
+          done
+          cat init.log
           grep -F -- "- Installed speria-jp/googleworkspace v$VERSION (self-signed, key ID " init.log |
             grep -E '[[:xdigit:]]{16}\)$'
