@@ -1,6 +1,6 @@
 ---
 title: googleworkspace_drive_permissions 2. resource と docs
-status: Ready for Autonomous Implementation
+status: Implemented
 date: 2026-12-21
 ---
 
