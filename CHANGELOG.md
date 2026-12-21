@@ -1,4 +1,8 @@
-## 0.11.0 (Unreleased)
+## 0.11.0 (December 21, 2026)
+
+IMPROVEMENTS:
+
+* release: GitHub Releases are now built, signed, verified against the Terraform Registry signing keys, and published by CI; the provider itself is unchanged from 0.10.0
 
 ## 0.10.0 (December 21, 2026)
 
