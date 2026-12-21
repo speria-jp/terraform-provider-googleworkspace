@@ -1,6 +1,6 @@
 ---
 title: googleworkspace_drive_permissions 1. 直接付与の取り出しと差分の計算
-status: Ready for Autonomous Implementation
+status: Implemented
 date: 2026-12-21
 ---
 
