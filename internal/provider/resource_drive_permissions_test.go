@@ -387,3 +387,96 @@ func TestResourceDrivePermissionsValidateBeforeRequests(t *testing.T) {
 		t.Fatal("expected duplicate group to fail update")
 	}
 }
+
+func TestResourceDrivePermissionsUpdateErrorState(t *testing.T) {
+	a := drivePermission{ID: "g1", Type: "group", EmailAddress: "a@example.com", Role: "reader"}
+	b := drivePermission{ID: "g2", Type: "group", EmailAddress: "b@example.com", Role: "reader"}
+	listA := driveStep{request: listGrants, response: `{"permissions":[` + groupGrant + `]}`}
+	listBoth := driveStep{request: listGrants, response: `{"permissions":[` + groupGrant + `,{"id":"g2","type":"group","emailAddress":"b@example.com","role":"reader"}]}`}
+	about := driveStep{request: "GET /drive/v3/about", response: `{"user":{"emailAddress":"admin@example.com"}}`}
+	createB := driveStep{request: "POST " + permissionsPath, body: map[string]string{"type": "group", "emailAddress": b.EmailAddress, "role": b.Role}}
+	deleteA := driveStep{request: "DELETE " + permissionsPath + "/g1"}
+	deleteFailed := driveStep{request: deleteA.request, status: http.StatusForbidden, response: `{"error":{"code":403,"message":"delete failed"}}`}
+	listFailed := driveStep{request: listGrants, status: http.StatusInternalServerError, response: `{"error":{"code":500,"message":"list failed"}}`}
+
+	for _, tt := range []struct {
+		name       string
+		replace    bool
+		steps      []driveStep
+		want       []drivePermission
+		wantErrors []string
+	}{
+		{
+			name:       "list before removal returns 404",
+			steps:      []driveStep{{request: listGrants, status: http.StatusNotFound}},
+			want:       []drivePermission{a},
+			wantErrors: []string{"404", "terraform state rm"},
+		},
+		{
+			name:       "removal fails",
+			steps:      []driveStep{listA, about, deleteFailed, listA},
+			want:       []drivePermission{a},
+			wantErrors: []string{"delete failed"},
+		},
+		{
+			name:       "create succeeds and removal fails",
+			replace:    true,
+			steps:      []driveStep{listA, about, createB, deleteFailed, listBoth},
+			want:       []drivePermission{a, b},
+			wantErrors: []string{"delete failed"},
+		},
+		{
+			name:       "removal and subsequent read fail",
+			replace:    true,
+			steps:      []driveStep{listA, about, createB, deleteFailed, listFailed},
+			want:       []drivePermission{a},
+			wantErrors: []string{"delete failed", "list failed", "refresh", "-refresh=false", "plan", "destroy"},
+		},
+		{
+			name:       "removal succeeds and subsequent read fails",
+			steps:      []driveStep{listA, about, deleteA, listFailed},
+			want:       []drivePermission{a},
+			wantErrors: []string{"list failed", "refresh", "-refresh=false"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := testDriveClient(t, append([]driveStep{listA}, tt.steps...)...)
+			resource := resourceDrivePermissions()
+			d := resource.Data(nil)
+			d.SetId("file1")
+			if diags := resource.ReadContext(t.Context(), d, client); diags.HasError() {
+				t.Fatal(diags)
+			}
+			config := map[string]interface{}{"file_id": "file1"}
+			if tt.replace {
+				config["permissions"] = []interface{}{
+					map[string]interface{}{"type": b.Type, "email_address": b.EmailAddress, "role": b.Role},
+				}
+			}
+			state := d.State()
+			diff, err := resource.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, diags := resource.Apply(t.Context(), state, diff, client)
+			if !diags.HasError() || updated == nil || updated.ID != "file1" {
+				t.Fatalf("expected update error with resource in state, got %v, %v", diags, updated)
+			}
+			messages := fmt.Sprint(diags)
+			for _, msg := range tt.wantErrors {
+				if !strings.Contains(messages, msg) {
+					t.Errorf("expected %q in %v", msg, diags)
+				}
+			}
+			got := expandDrivePermissions(resource.Data(updated).Get("permissions"))
+			if len(got) != len(tt.want) {
+				t.Fatalf("state permissions = %+v, want %+v", got, tt.want)
+			}
+			for _, want := range tt.want {
+				if !slices.Contains(got, want) {
+					t.Errorf("missing %+v in state permissions %+v", want, got)
+				}
+			}
+		})
+	}
+}

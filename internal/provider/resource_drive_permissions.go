@@ -180,6 +180,8 @@ func readDrivePermissions(ctx context.Context, d *schema.ResourceData, svc *driv
 }
 
 func resourceDrivePermissionsUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	// Keep the previous state until we can replace the planned values with observed grants.
+	d.Partial(true)
 	old, next := d.GetChange("permissions")
 	desired := expandDrivePermissions(next)
 	if err := validateDrivePermissions(desired); err != nil {
@@ -203,9 +205,20 @@ func resourceDrivePermissionsUpdate(ctx context.Context, d *schema.ResourceData,
 		return driveAPIError(err, d.Id())
 	}
 	if err := applyDrivePermissionChanges(ctx, svc, d.Id(), email, changes); err != nil {
-		return driveAPIError(err, d.Id())
+		diags = append(diags, driveAPIError(err, d.Id())...)
 	}
-	return readDrivePermissions(ctx, d, svc, d.Id())
+
+	// Some requests may have succeeded before a later one failed.
+	if readDiags := readDrivePermissions(ctx, d, svc, d.Id()); readDiags.HasError() {
+		diags = append(diags, readDiags...)
+		return append(diags, diag.Diagnostic{
+			Severity: diag.Error,
+			Summary:  "Could not verify Drive permissions after the update",
+			Detail:   "Some permission changes may have succeeded. Terraform kept the previous state. Run terraform plan or terraform destroy again with refresh enabled (omit -refresh=false).",
+		})
+	}
+	d.Partial(false)
+	return diags
 }
 
 func resourceDrivePermissionsDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
