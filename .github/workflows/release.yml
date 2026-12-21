@@ -1,43 +1,61 @@
 name: Release
 
 on:
-  workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  signing-preflight:
-    if: github.event_name == 'workflow_dispatch'
+  prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.changelog.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - id: import-gpg
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
-        with:
-          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
-          passphrase: ${{ secrets.PASSPHRASE }}
-      - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
-        with:
-          distribution: goreleaser
-          version: '~> v2'
-          args: release --snapshot --clean
+          persist-credentials: false
+      - name: Select the newly dated release
+        id: changelog
         env:
-          GPG_FINGERPRINT: ${{ steps.import-gpg.outputs.fingerprint }}
-      - name: Verify detached checksum signature
-        run: test -n "$(find dist -maxdepth 1 -name '*_SHA256SUMS.sig' -print -quit)"
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(scripts/changelog.sh version < CHANGELOG.md) || {
+            echo "::error::Missing or malformed dated CHANGELOG heading"
+            exit 1
+          }
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            previous=$(git show "$BEFORE:CHANGELOG.md" | scripts/changelog.sh version) || exit 0
+            if [[ "$previous" == "$version" ]]; then
+              exit 0
+            fi
+          fi
+          if git show-ref --verify --quiet "refs/tags/v$version"; then
+            echo "::error::Tag v$version already exists"
+            exit 1
+          fi
+          scripts/changelog.sh notes "$version" < CHANGELOG.md > /dev/null || {
+            echo "::error::Missing release notes for $version"
+            exit 1
+          }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.version != ''
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -45,6 +63,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare release notes and a local tag
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          scripts/changelog.sh notes "$VERSION" < CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          git tag "v$VERSION" "$GITHUB_SHA"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -58,7 +83,67 @@ jobs:
         with:
           distribution: goreleaser
           version: '~> v2'
-          args: release --clean
+          args: release --clean --release-notes ${{ runner.temp }}/notes.md
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           GPG_FINGERPRINT: ${{ steps.import-gpg.outputs.fingerprint }}
+
+  publish:
+    needs: [prepare, build]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the draft for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$VERSION" --json isDraft,targetCommitish |
+            jq -e '.isDraft and .targetCommitish == env.GITHUB_SHA'
+          gh release download "v$VERSION" --dir "$RUNNER_TEMP/assets"
+      - name: Verify signature, checksums and archives
+        run: scripts/verify-release.sh "$RUNNER_TEMP/assets" "$VERSION"
+      - name: Publish the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v$VERSION" --draft=false --latest
+
+  registry:
+    needs: [prepare, publish]
+    permissions: {}
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.6
+          terraform_wrapper: false
+      - name: Wait for the Registry to list the version
+        timeout-minutes: 30
+        run: |
+          until curl -fsSL https://registry.terraform.io/v1/providers/speria-jp/googleworkspace/versions |
+            jq -e 'any(.versions[]; .version == env.VERSION)' > /dev/null; do
+            sleep 30
+          done
+      - name: Install the signed provider from the Registry
+        run: |
+          cd "$(mktemp -d)"
+          cat > versions.tf <<HCL
+          terraform {
+            required_providers {
+              googleworkspace = {
+                source  = "speria-jp/googleworkspace"
+                version = "$VERSION"
+              }
+            }
+          }
+          HCL
+          terraform init -input=false -no-color | tee init.log
+          grep -F -- "- Installed speria-jp/googleworkspace v$VERSION (self-signed, key ID " init.log |
+            grep -E '[[:xdigit:]]{16}\)$'
