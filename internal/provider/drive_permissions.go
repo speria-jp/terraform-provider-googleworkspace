@@ -17,6 +17,18 @@ type drivePermission struct {
 	Role         string
 }
 
+// key identifies the grantee independently of the permission ID and role.
+func (p drivePermission) key() string {
+	switch p.Type {
+	case "user", "group":
+		return p.Type + ":" + p.EmailAddress
+	case "domain":
+		return p.Type + ":" + p.Domain
+	default:
+		return p.Type
+	}
+}
+
 func directDrivePermissions(perms []*drive.Permission) ([]drivePermission, error) {
 	var direct []drivePermission
 	for _, perm := range perms {
@@ -47,4 +59,31 @@ func directDrivePermissions(perms []*drive.Permission) ([]drivePermission, error
 		direct = append(direct, p)
 	}
 	return direct, nil
+}
+
+func validateDrivePermissions(perms []drivePermission) error {
+	seen := make(map[string]bool, len(perms))
+	for _, p := range perms {
+		switch p.Type {
+		case "user", "group":
+			if p.EmailAddress == "" || p.Domain != "" {
+				return fmt.Errorf("%s permissions require email_address and must omit domain", p.Type)
+			}
+		case "domain":
+			if p.Domain == "" || p.EmailAddress != "" {
+				return fmt.Errorf("domain permissions require domain and must omit email_address")
+			}
+		case "anyone":
+			if p.EmailAddress != "" || p.Domain != "" {
+				return fmt.Errorf("anyone permissions must omit email_address and domain")
+			}
+		}
+
+		key := p.key()
+		if seen[key] {
+			return fmt.Errorf("duplicate drive permission for %q", key)
+		}
+		seen[key] = true
+	}
+	return nil
 }

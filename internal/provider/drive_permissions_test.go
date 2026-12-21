@@ -75,3 +75,96 @@ func TestDirectDrivePermissions(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDrivePermissions(t *testing.T) {
+	const email = "team@example.com"
+	const domain = "example.com"
+	tests := []struct {
+		name    string
+		perms   []drivePermission
+		wantErr bool
+	}{
+		{name: "empty declaration"},
+		{
+			name: "distinct grantees including user and group with the same address",
+			perms: []drivePermission{
+				{Type: "user", EmailAddress: email, Role: "writer"},
+				{Type: "group", EmailAddress: email, Role: "reader"},
+				{Type: "domain", Domain: domain, Role: "reader"},
+				{Type: "anyone", Role: "reader"},
+			},
+		},
+		{
+			name:    "user missing email",
+			perms:   []drivePermission{{Type: "user"}},
+			wantErr: true,
+		},
+		{
+			name:    "user with domain",
+			perms:   []drivePermission{{Type: "user", EmailAddress: email, Domain: domain}},
+			wantErr: true,
+		},
+		{
+			name:    "group missing email",
+			perms:   []drivePermission{{Type: "group"}},
+			wantErr: true,
+		},
+		{
+			name:    "group with domain",
+			perms:   []drivePermission{{Type: "group", EmailAddress: email, Domain: domain}},
+			wantErr: true,
+		},
+		{
+			name:    "domain missing domain",
+			perms:   []drivePermission{{Type: "domain"}},
+			wantErr: true,
+		},
+		{
+			name:    "domain with email",
+			perms:   []drivePermission{{Type: "domain", Domain: domain, EmailAddress: email}},
+			wantErr: true,
+		},
+		{
+			name:    "anyone with email",
+			perms:   []drivePermission{{Type: "anyone", EmailAddress: email}},
+			wantErr: true,
+		},
+		{
+			name:    "anyone with domain",
+			perms:   []drivePermission{{Type: "anyone", Domain: domain}},
+			wantErr: true,
+		},
+		{
+			name: "duplicate group with different roles",
+			perms: []drivePermission{
+				{Type: "group", EmailAddress: email, Role: "reader"},
+				{Type: "group", EmailAddress: email, Role: "writer"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "duplicate domain",
+			perms: []drivePermission{
+				{Type: "domain", Domain: domain, Role: "reader"},
+				{Type: "domain", Domain: domain, Role: "commenter"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "duplicate anyone",
+			perms: []drivePermission{
+				{Type: "anyone", Role: "reader"},
+				{Type: "anyone", Role: "commenter"},
+			},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDrivePermissions(tt.perms)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("validateDrivePermissions() error = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
